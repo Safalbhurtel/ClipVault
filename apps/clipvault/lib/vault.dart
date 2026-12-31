@@ -176,8 +176,10 @@ class Vault extends ChangeNotifier {
     return put(Entry(body, origin: origin, folder: folder));
   }
 
+  static const _textLimit = 131072;
+
   static void _check(String text) {
-    if (text.length > 131072) {
+    if (text.length > _textLimit) {
       throw const VaultError('Text exceeds 131,072 characters.');
     }
     if (text.trim().isEmpty) {
@@ -256,6 +258,7 @@ class Vault extends ChangeNotifier {
   }
 
   void _unindex(Entry e) {
+    if (_selection?.remove(e) ?? false) _selectionRevision++;
     _bytes -= e.size;
     if (_byText[e.body] == e) _byText.remove(e.body);
   }
@@ -295,7 +298,99 @@ class Vault extends ChangeNotifier {
     notifyListeners();
   }
 
+  // Selection changes redraw only the library, not the workspace/search.
+  // A revision lets dialogs detect changes without retaining clips on clear.
+  Set<Entry>? _selection;
+  int _selectionRevision = 0;
+  int get selectionRevision => _selectionRevision;
+  bool get selecting => _selection != null;
+  int get selectionCount => _selection?.length ?? 0;
+  bool isSelected(Entry e) => _selection?.contains(e) ?? false;
+
+  /// Silent: the caller is already rebuilding (e.g. navigation or clear).
+  void resetSelection() {
+    _selection = null;
+    _selectionRevision++;
+  }
+
+  void toggleSelection(Entry e) {
+    if (_byText[e.body] != e && !_entries.contains(e)) return;
+    final picked = _selection ??= <Entry>{};
+    if (!picked.add(e)) picked.remove(e);
+    _selectionRevision++;
+  }
+
+  void selectAll(Iterable<Entry> results) {
+    _selection = results.toSet();
+    if (_selection!.isNotEmpty) _selection!.retainAll(_entries);
+    _selectionRevision++;
+  }
+
+  // Never leave hidden clips selected after a filter or shelf change.
+  void retainSelection(Iterable<Entry> results) {
+    final count = selectionCount;
+    if (count == 0) return;
+    _selection!.retainAll(results);
+    if (selectionCount != count) _selectionRevision++;
+  }
+
+  String combinedSelection(Iterable<Entry> results, String separator) {
+    final clips = results.where(isSelected).toList(growable: false);
+    if (clips.length < 2 || clips.length != selectionCount) {
+      throw const VaultError('Select at least two text clips.');
+    }
+    // String.length counts UTF-16 units, including both halves of a surrogate.
+    var length = separator.length * (clips.length - 1);
+    for (final e in clips) {
+      if (e.png != null || e.snippet) {
+        throw const VaultError('Select text clips without images or snippets.');
+      }
+      length += e.body.length;
+      if (length > _textLimit) {
+        throw const VaultError('Combined text exceeds 131,072 characters.');
+      }
+    }
+    return clips.map((e) => e.body).join(separator);
+  }
+
+  int enqueueSelection(Iterable<Entry> results) {
+    final queued = _queue.toSet();
+    final before = _queue.length;
+    for (final e in results) {
+      if (isSelected(e) && queued.add(e)) _queue.add(e);
+    }
+    final added = _queue.length - before;
+    resetSelection();
+    notifyListeners();
+    return added;
+  }
+
+  void moveSelection(String folder) {
+    if (!_folders.contains(folder)) {
+      throw const VaultError('Choose an existing folder.');
+    }
+    if (selectionCount == 0) return;
+    for (final e in _selection!) {
+      e.folder = folder;
+    }
+    resetSelection();
+    notifyListeners();
+  }
+
+  void deleteSelection() {
+    final picked = _selection;
+    if (picked == null || picked.isEmpty) return;
+    resetSelection();
+    _entries.removeWhere(picked.contains);
+    _queue.removeWhere(picked.contains);
+    for (final e in picked) {
+      _unindex(e);
+    }
+    notifyListeners();
+  }
+
   void clear() {
+    resetSelection();
     _entries.clear();
     _byText.clear();
     _queue.clear();
@@ -334,6 +429,26 @@ class Vault extends ChangeNotifier {
   }
 }
 
+/// Local calendar boundaries, with weekday 0 = Sunday as in Material.
+class ClipDates {
+  ClipDates(DateTime now, int firstDayOfWeek)
+    : today = DateTime(now.year, now.month, now.day),
+      yesterday = DateTime(now.year, now.month, now.day - 1),
+      week = DateTime(
+        now.year,
+        now.month,
+        now.day - (now.weekday - firstDayOfWeek) % 7,
+      );
+
+  final DateTime today, yesterday, week;
+
+  String group(DateTime recent) {
+    if (!recent.isBefore(today)) return 'Today';
+    if (!recent.isBefore(yesterday)) return 'Yesterday';
+    return recent.isBefore(week) ? 'Older' : 'This week';
+  }
+}
+
 class Query {
   Query(String text) {
     for (final m in RegExp(
@@ -361,6 +476,18 @@ class Query {
   }
   final terms = <_Term>[];
   final filters = <MapEntry<String, String>>[];
+
+  // Reuse the search grammar, but never highlight filters or fuzzy matches.
+  late final RegExp? highlight = terms.isEmpty
+      ? null
+      : RegExp(
+          (terms.map((t) => t.text).toSet().toList()
+                ..sort((a, b) => b.length.compareTo(a.length)))
+              .map(RegExp.escape)
+              .join('|'),
+          caseSensitive: false,
+          unicode: true,
+        );
   final _dates = <String, DateTime?>{};
   DateTime? _date(String term) =>
       _dates.putIfAbsent(term, () => DateTime.tryParse(term));

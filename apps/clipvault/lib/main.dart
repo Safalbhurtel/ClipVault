@@ -175,6 +175,7 @@ class _Space extends ConsumerState<_Workspace> {
   int? ownWrite;
   final ownAge = Stopwatch();
   bool watching = false,
+      tray = false,
       hotkey = false,
       busy = false,
       oldest = false,
@@ -185,6 +186,13 @@ class _Space extends ConsumerState<_Workspace> {
   Entry? selected;
   String query = '';
   late List<Entry> results;
+  bool get apple =>
+      !kIsWeb &&
+      const [
+        TargetPlatform.iOS,
+        TargetPlatform.macOS,
+      ].contains(defaultTargetPlatform);
+  bool get hasTray => windows || apple && desktop;
   bool get windows =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
   bool get desktop =>
@@ -231,6 +239,7 @@ class _Space extends ConsumerState<_Workspace> {
     if (!kIsWeb) {
       bridge.setMethodCallHandler(null);
       if (watching) bridge.invokeMethod<bool>('watch', false).ignore();
+      if (tray) bridge.invokeMethod<bool>('tray', false).ignore();
       if (hotkey) bridge.invokeMethod<bool>('hotkey', false).ignore();
     }
     super.dispose();
@@ -254,6 +263,7 @@ class _Space extends ConsumerState<_Workspace> {
   }
 
   void go(Shelf next, {String? name, Entry? entry}) {
+    vault.resetSelection();
     debounce?.cancel();
     search.clear();
     focus.unfocus();

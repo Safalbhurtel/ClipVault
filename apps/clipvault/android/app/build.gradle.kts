@@ -21,6 +21,16 @@ android {
         versionName = flutter.versionName
     }
 
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            ndk.debugSymbolLevel = "SYMBOL_TABLE"
+        }
+    }
+    // Compress shared libraries for direct APK download. They are extracted on
+    // install; do not confuse the smaller APK with a smaller installed image.
+    packaging { jniLibs.useLegacyPackaging = true }
 }
 
 kotlin {

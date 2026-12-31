@@ -1,23 +1,82 @@
 #include "flutter_window.h"
 
 #include <flutter/standard_method_codec.h>
+#include <shellapi.h>
 
+#include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <future>
 #include <optional>
+#include <thread>
 #include <utility>
-#include <vector>
 #include <variant>
+#include <vector>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "png_ocr.h"
+#include "resource.h"
 
 namespace {
 constexpr int kQuickHotkey = 1;
+constexpr UINT kTrayMessage = WM_APP + 0x431;
+constexpr UINT kTrayIcon = 1;
+constexpr UINT_PTR kOcrTimer = 0x4356;
+
+void ShowClipVault(HWND window) {
+  ShowWindow(window, IsIconic(window) ? SW_RESTORE : SW_SHOW);
+  SetForegroundWindow(window);
+}
+
+bool UpdateTrayIcon(HWND window, bool add) {
+  NOTIFYICONDATAW icon{};
+  icon.cbSize = sizeof(icon);
+  icon.hWnd = window;
+  icon.uID = kTrayIcon;
+  if (!add) {
+    return Shell_NotifyIconW(NIM_DELETE, &icon) != FALSE;
+  }
+  icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+  icon.uCallbackMessage = kTrayMessage;
+  icon.hIcon =
+      LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
+  wcscpy_s(icon.szTip, L"ClipVault");
+  return icon.hIcon && (Shell_NotifyIconW(NIM_ADD, &icon) ||
+                        Shell_NotifyIconW(NIM_MODIFY, &icon));
+}
+
+void ShowTrayMenu(HWND window) {
+  constexpr UINT kShow = 1;
+  constexpr UINT kQuit = 2;
+  POINT point{};
+  if (!GetCursorPos(&point)) {
+    return;
+  }
+  HMENU menu = CreatePopupMenu();
+  if (!menu) {
+    return;
+  }
+  AppendMenuW(menu, MF_STRING, kShow, L"&Show ClipVault");
+  AppendMenuW(menu, MF_STRING, kQuit, L"&Quit");
+  SetForegroundWindow(window);
+  const auto command = TrackPopupMenu(
+      menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+      point.x, point.y, 0, window, nullptr);
+  DestroyMenu(menu);
+  // Let the shell dismiss the menu before showing it again.
+  PostMessageW(window, WM_NULL, 0, 0);
+  if (command == kShow) {
+    ShowClipVault(window);
+  } else if (command == kQuit) {
+    PostMessageW(window, WM_CLOSE, 0, 0);
+  }
+}
+
 constexpr SIZE_T kMaxPngBytes = 4 * 1024 * 1024;
-using PictureResult = flutter::MethodResult<flutter::EncodableValue>;
+using NativeResult = flutter::MethodResult<flutter::EncodableValue>;
 
 // The registered PNG format carries an encoded stream, not a bitmap handle.
-void ReadPicture(UINT format, PictureResult* result) {
+void ReadPicture(UINT format, NativeResult* result) {
   if (!IsClipboardFormatAvailable(format)) {
     result->Success();
     return;
@@ -77,7 +136,7 @@ bool WritePicture(UINT format, const std::vector<uint8_t>& png) {
 
 void PictureCall(HWND window,
                  const flutter::MethodCall<flutter::EncodableValue>& call,
-                 PictureResult* result) {
+                 NativeResult* result) {
   if (call.method_name() != "read" && call.method_name() != "write") {
     result->NotImplemented();
     return;
@@ -101,6 +160,73 @@ void PictureCall(HWND window,
 }
 }  // namespace
 
+// Only the platform thread owns the Flutter reply. A packaged_task future
+// (unlike std::async) can be dropped on close without waiting on WinRT.
+struct FlutterWindow::OcrRequest {
+  std::unique_ptr<NativeResult> result;
+  std::future<png_ocr::Response> response;
+};
+
+void FlutterWindow::StartOcr(const flutter::EncodableValue* argument,
+                             std::unique_ptr<NativeResult> result) {
+  const auto* png = std::get_if<std::vector<uint8_t>>(argument);
+  if (!png || png->empty()) {
+    result->Error("invalid_png", "Expected PNG bytes.");
+    return;
+  }
+  if (png->size() > kMaxPngBytes) {
+    result->Error("too_large", "PNG exceeds 4 MiB.");
+    return;
+  }
+  if (ocr_) {
+    result->Error("busy", "OCR is already running.");
+    return;
+  }
+  HWND window = GetHandle();
+  if (!window || !SetTimer(window, kOcrTimer, 30, nullptr)) {
+    result->Error("ocr_failed", "Cannot start OCR.");
+    return;
+  }
+  try {
+    auto request = std::make_unique<OcrRequest>();
+    std::packaged_task<png_ocr::Response(const std::vector<uint8_t>&)> task(
+        png_ocr::Recognize);
+    request->response = task.get_future();
+    std::thread(std::move(task), *png).detach();
+    request->result = std::move(result);
+    ocr_ = std::move(request);
+  } catch (...) {
+    KillTimer(window, kOcrTimer);
+    result->Error("ocr_failed", "Cannot start OCR.");
+  }
+}
+
+void FlutterWindow::FinishOcr(HWND window, bool shutting_down) {
+  if (!ocr_ || (!shutting_down &&
+                ocr_->response.wait_for(std::chrono::seconds(0)) !=
+                    std::future_status::ready)) {
+    return;
+  }
+  KillTimer(window, kOcrTimer);
+  auto request = std::move(ocr_);
+  if (shutting_down) {
+    request->result->Error("ocr_failed", "Window closed.");
+    return;
+  }
+  png_ocr::Response response{};
+  try {
+    response = request->response.get();
+  } catch (...) {
+    request->result->Error("ocr_failed", "Windows OCR failed.");
+    return;
+  }
+  if (response.code) {
+    request->result->Error(response.code, response.message);
+  } else {
+    request->result->Success(flutter::EncodableValue(std::move(response.text)));
+  }
+}
+
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
@@ -109,6 +235,13 @@ FlutterWindow::~FlutterWindow() {}
 bool FlutterWindow::SetWatching(HWND window, bool enable) {
   if (enable == watching_) {
     return true;
+  }
+  if (enable) {
+    exclude_format_ = RegisterClipboardFormatW(
+        L"ExcludeClipboardContentFromMonitorProcessing");
+    if (!exclude_format_) {
+      return false;
+    }
   }
   if (enable ? AddClipboardFormatListener(window)
              : RemoveClipboardFormatListener(window)) {
@@ -129,6 +262,22 @@ bool FlutterWindow::SetHotkey(HWND window, bool enable) {
     return true;
   }
   return false;
+}
+
+bool FlutterWindow::SetTray(HWND window, bool enable) {
+  if (enable == tray_) {
+    return true;
+  }
+  if (enable) {
+    taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
+    tray_ = taskbar_created_ && UpdateTrayIcon(window, true);
+    return tray_;
+  }
+  tray_ = false;
+  if (!IsWindowVisible(window)) {
+    ShowClipVault(window);
+  }
+  return UpdateTrayIcon(window, false);
 }
 
 bool FlutterWindow::OnCreate() {
@@ -157,6 +306,11 @@ bool FlutterWindow::OnCreate() {
     if (call.method_name() == "watch") {
       result->Success(flutter::EncodableValue(
           enable && SetWatching(GetHandle(), *enable)));
+    } else if (call.method_name() == "tray") {
+      result->Success(flutter::EncodableValue(
+          enable && SetTray(GetHandle(), *enable)));
+    } else if (call.method_name() == "ocr") {
+      StartOcr(call.arguments(), std::move(result));
     } else if (call.method_name() == "hotkey") {
       result->Success(flutter::EncodableValue(
           enable && SetHotkey(GetHandle(), *enable)));
@@ -206,14 +360,47 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   if (message == WM_DESTROY) {
     SetWatching(hwnd, false);
     SetHotkey(hwnd, false);
+    if (tray_) {
+      tray_ = false;
+      UpdateTrayIcon(hwnd, false);
+    }
+    FinishOcr(hwnd, true);
+  }
+  if (message == WM_TIMER && wparam == kOcrTimer) {
+    FinishOcr(hwnd, false);
+    return 0;
+  }
+  if (tray_ && message == taskbar_created_) {
+    // Explorer restarted. Never strand a hidden window without an icon.
+    if (!UpdateTrayIcon(hwnd, true)) {
+      tray_ = false;
+      if (!IsWindowVisible(hwnd)) {
+        ShowClipVault(hwnd);
+      }
+    }
+    return 0;
+  }
+  if (tray_ && message == kTrayMessage && wparam == kTrayIcon) {
+    if (lparam == WM_LBUTTONUP || lparam == NIN_SELECT ||
+        lparam == NIN_KEYSELECT) {
+      ShowClipVault(hwnd);
+    } else if (lparam == WM_RBUTTONUP || lparam == WM_CONTEXTMENU) {
+      ShowTrayMenu(hwnd);
+    }
+    return 0;
+  }
+  if (tray_ && message == WM_SIZE && wparam == SIZE_MINIMIZED) {
+    ShowWindow(hwnd, SW_HIDE);
   }
   if (message == WM_CLIPBOARDUPDATE && watching_ && channel_) {
-    channel_->InvokeMethod("changed", nullptr);
+    // Format presence only; never open or read the clipboard from the watcher.
+    if (!IsClipboardFormatAvailable(exclude_format_)) {
+      channel_->InvokeMethod("changed", nullptr);
+    }
     return 0;
   }
   if (message == WM_HOTKEY && wparam == kQuickHotkey && hotkey_ && channel_) {
-    ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
-    SetForegroundWindow(hwnd);
+    ShowClipVault(hwnd);
     channel_->InvokeMethod("quick", nullptr);
     return 0;
   }

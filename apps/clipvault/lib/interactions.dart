@@ -313,6 +313,8 @@ extension _Actions on _Space {
       }
       if (key == 'watch') {
         watching = enabled;
+      } else if (key == 'tray') {
+        tray = enabled;
       } else {
         hotkey = enabled;
       }
@@ -345,7 +347,22 @@ extension _Actions on _Space {
     PaintingBinding.instance.imageCache
       ..clear()
       ..clearLiveImages();
-    if (desktop) await nativeSwitch('watch', false);
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        await const MethodChannel('clipvault/picture')
+            .invokeMethod<void>('clear');
+      } on MissingPluginException {
+        /* No native provider in widget tests. */
+      } on PlatformException {
+        message(
+          'Session cleared. Android image grant may remain until expiry.',
+        );
+        return;
+      }
+    }
+    if (!mounted) return;
+    if (tray) await nativeSwitch('tray', false);
+    if (desktop && mounted) await nativeSwitch('watch', false);
     if (hotkey && mounted) await nativeSwitch('hotkey', false);
     message('Session cleared');
   }
@@ -445,6 +462,25 @@ extension _Actions on _Space {
                           : (_) {
                               close();
                               toggleWatch();
+                            },
+                    ),
+                  if (hasTray)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: tray,
+                      title: Text(
+                        windows
+                            ? 'Minimise to system tray'
+                            : 'Show in menu bar',
+                      ),
+                      subtitle: const Text(
+                        'Closing the window still ends the session.',
+                      ),
+                      onChanged: busy
+                          ? null
+                          : (v) {
+                              close();
+                              nativeSwitch('tray', v);
                             },
                     ),
                   if (windows)

@@ -186,6 +186,15 @@ extension _Preview on _Space {
               const SizedBox(height: 14),
               const Divider(),
               const SizedBox(height: 7),
+              if (image != null && (windows || apple))
+                action(
+                  Icons.document_scanner_outlined,
+                  'Extract text locally',
+                  () {
+                    leave();
+                    recognize(e, image);
+                  },
+                ),
               if (image == null)
                 action(Icons.auto_fix_high_outlined, 'Text tools & QR', () {
                   leave();
@@ -280,6 +289,37 @@ extension _Preview on _Space {
     final name = dest == '\n' ? await folderEditor() : dest;
     if (!mounted || name == null) return;
     vault.change(e, (e) => e.folder = name.isEmpty ? null : name);
+  }
+
+  Future<void> recognize(Entry entry, Uint8List png) async {
+    final epoch = generation;
+    final channel = windows ? bridge : const MethodChannel('clipvault/picture');
+    message('Reading text on this device…');
+    try {
+      final text = await channel.invokeMethod<String>('ocr', png);
+      if (!mounted || generation != epoch || !vault.entries.contains(entry)) {
+        return;
+      }
+      if (text == null || text.trim().isEmpty) {
+        message('No text found in this image.');
+        return;
+      }
+      final clip = vault.capture(text, Origin.editor, folder: entry.folder);
+      reveal(clip);
+      message('Extracted text added locally');
+    } on VaultError catch (error) {
+      message(error.message);
+    } on PlatformException catch (error) {
+      if (!mounted || generation != epoch) return;
+      message(switch (error.code) {
+        'ocr_unavailable' => 'Install a supported Windows OCR language.',
+        'busy' => 'An image is already being processed.',
+        'too_large' => 'Image exceeds the system OCR limit.',
+        _ => 'Could not recognise text on this device.',
+      });
+    } on MissingPluginException {
+      message('Text recognition is not available here.');
+    }
   }
 
   Future<void> transform(Entry e) async {

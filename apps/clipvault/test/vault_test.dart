@@ -100,6 +100,136 @@ void main() {
     });
   });
 
+  test('calendar groups respect local week starts and month boundaries', () {
+    final now = DateTime(2026, 1, 1, 15); // Thursday
+    final dates = ClipDates(now, DateTime.monday);
+    expect(dates.group(DateTime(2026)), 'Today');
+    expect(dates.group(DateTime(2025, 12, 31, 23)), 'Yesterday');
+    expect(dates.group(DateTime(2025, 12, 29).toUtc()), 'This week');
+    final sunday = DateTime(2025, 12, 28, 23);
+    expect(dates.group(sunday), 'Older');
+    expect(ClipDates(now, 0).group(sunday), 'This week');
+    expect(ClipDates(DateTime(2025, 12, 29), 1).group(sunday), 'Yesterday');
+  });
+
+  test('highlight uses literal phrases and terms, not filters or typos', () {
+    final pattern = Query('a.b "a.b C" folder:Team [x] cat').highlight!;
+    expect(
+      pattern.allMatches('Team A.B c axb a.b [X] cut Cat').map((m) => m[0]),
+      ['A.B c', 'a.b', '[X]', 'Cat'],
+    );
+    expect(Query('type:link is:pinned').highlight, isNull);
+  });
+
+  group('multi-selection', () {
+    test('select all filters, move and queue in view order, notify once', () {
+      final vault = Vault()..addFolder('Work');
+      final other = vault.put(Entry('other'));
+      final a = vault.put(Entry('keep 1'));
+      final b = vault.put(Entry('keep 2'));
+      final c = vault.put(Entry('keep 3'));
+      vault.enqueue(b);
+      var notifications = 0;
+      vault.addListener(() => notifications++);
+      final filtered = vault.search(query: 'keep');
+      vault.selectAll([...filtered, Entry('foreign')]);
+      expect(vault.selectionCount, 3);
+      expect(vault.isSelected(other), isFalse);
+      expect(vault.enqueueSelection(filtered), 2);
+      expect(vault.queue, [b, c, a]);
+      expect(vault.selecting, isFalse);
+      expect(notifications, 1);
+      vault
+        ..selectAll(vault.entries)
+        ..retainSelection(filtered)
+        ..toggleSelection(c);
+      expect(() => vault.moveSelection('Missing'), throwsVaultError);
+      expect(vault.selectionCount, 2);
+      expect(notifications, 1);
+      vault.moveSelection('Work');
+      expect(vault.search(view: Shelf.folder, folder: 'Work'), [b, a]);
+      expect(vault.selecting, isFalse);
+      expect(notifications, 2);
+    });
+
+    test('delete compacts the queue, releases payloads and dedup keys', () {
+      final vault = Vault();
+      final a = vault.put(Entry('first'));
+      final saved = vault.put(Entry('first', snippet: true));
+      final image = vault.put(Entry('', png: Uint8List(64)));
+      vault
+        ..enqueue(image)
+        ..enqueue(saved)
+        ..enqueue(a)
+        ..toggleSelection(image)
+        ..toggleSelection(a);
+      var notifications = 0;
+      vault.addListener(() => notifications++);
+      vault.deleteSelection();
+      expect(notifications, 1);
+      expect(vault.entries, [saved]);
+      expect(vault.bytes, saved.size);
+      expect(vault.queue, [saved]);
+      expect(vault.capture('first', Origin.share), isNot(same(a)));
+    });
+
+    test('combine checks UTF-16 and separator limits, excludes non-text', () {
+      final vault = Vault();
+      final a = vault.put(Entry('a' * 131069));
+      final b = vault.put(Entry('🍀'));
+      vault.selectAll([a, b]);
+      expect(vault.combinedSelection(vault.entries, '\n'), '🍀\n${a.body}');
+      expect(
+        () => vault.combinedSelection(vault.entries, ', '),
+        throwsVaultError,
+      );
+      for (final invalid in [
+        Entry('', png: Uint8List(1)),
+        Entry('{{name}}', snippet: true),
+      ]) {
+        vault.selectAll([b, vault.put(invalid)]);
+        expect(
+          () => vault.combinedSelection(vault.entries, ''),
+          throwsVaultError,
+        );
+      }
+    });
+
+    test(
+      'eviction, edits, removal, navigation and clear release selections',
+      () {
+        final vault = Vault(maxCount: 2);
+        final a = vault.put(Entry('a'));
+        final b = vault.put(Entry('b'));
+        vault.selectAll(vault.entries);
+        final revision = vault.selectionRevision;
+        final c = vault.put(Entry('c'));
+        expect(vault.selectionRevision, isNot(revision));
+        expect(vault.isSelected(a), isFalse);
+        vault.put(Entry('updated'), replacing: b);
+        expect(vault.selectionCount, 0);
+        vault
+          ..toggleSelection(c)
+          ..remove(c)
+          ..toggleSelection(c);
+        expect(vault.selectionCount, 0);
+        var notifications = 0;
+        vault.addListener(() => notifications++);
+        vault
+          ..selectAll(vault.entries)
+          ..resetSelection();
+        expect(vault.selecting, isFalse);
+        expect(notifications, 0);
+        vault
+          ..selectAll(vault.entries)
+          ..clear();
+        expect(vault.selecting, isFalse);
+        expect(vault.selectionCount, 0);
+        expect(notifications, 1);
+      },
+    );
+  });
+
   group('history and snippets', () {
     test('exact recapture promotes and restores the original without a second charge', () {
       final vault = Vault();

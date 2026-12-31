@@ -5,6 +5,13 @@
         android:label="ClipVault"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <!-- Android grants temporary read access to the copied URI. -->
+        <provider
+            android:name=".PictureProvider"
+            android:authorities="${applicationId}.pictures"
+            android:exported="false">
+            <grant-uri-permission android:pathPrefix="/png/" />
+        </provider>
         <activity
             android:name=".MainActivity"
             android:exported="true"

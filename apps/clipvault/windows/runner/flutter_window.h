@@ -25,6 +25,13 @@ class FlutterWindow : public Win32Window {
  private:
   bool SetWatching(HWND window, bool enable);
   bool SetHotkey(HWND window, bool enable);
+  bool SetTray(HWND window, bool enable);
+
+  struct OcrRequest;
+  void StartOcr(
+      const flutter::EncodableValue* argument,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  void FinishOcr(HWND window, bool shutting_down);
 
   flutter::DartProject project_;
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
@@ -32,6 +39,10 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> picture_channel_;
   bool watching_ = false;
   bool hotkey_ = false;
+  UINT exclude_format_ = 0;
+  bool tray_ = false;
+  UINT taskbar_created_ = 0;
+  std::unique_ptr<OcrRequest> ocr_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

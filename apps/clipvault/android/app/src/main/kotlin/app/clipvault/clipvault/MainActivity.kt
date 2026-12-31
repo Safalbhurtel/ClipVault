@@ -9,6 +9,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
+    private var pictures: PictureChannel? = null
     private var pendingShare: String? = null
     private var dartReady = false
 
@@ -21,6 +22,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        pictures = PictureChannel(this, flutterEngine.dartExecutor.binaryMessenger)
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "clipvault/native")
         channel?.setMethodCallHandler { call, result ->
             if (call.method == "takeShared") {
@@ -56,6 +58,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        pictures?.dispose()
+        pictures = null
         channel?.setMethodCallHandler(null)
         channel = null
         dartReady = false

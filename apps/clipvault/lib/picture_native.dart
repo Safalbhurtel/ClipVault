@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 const _channel = MethodChannel('clipvault/picture');
 
 bool get supported =>
+    Platform.isAndroid ||
     Platform.isWindows ||
     Platform.isLinux ||
     Platform.isMacOS ||

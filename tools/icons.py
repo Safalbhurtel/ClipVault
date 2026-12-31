@@ -97,7 +97,7 @@ def render(size, style='rounded'):
 
 def main():
     (APP / 'assets').mkdir(exist_ok=True)
-    render(256).save(APP / 'assets/mark.png')
+    render(128).save(APP / 'assets/mark.png', optimize=True)
     res = APP / 'android/app/src/main/res'
     for density, size in zip(('m', 'h', 'xh', 'xxh', 'xxxh'), (48, 72, 96, 144, 192)):
         render(size).save(res / f'mipmap-{density}dpi/ic_launcher.png')
@@ -110,7 +110,7 @@ def main():
         for name, size in sizes.items():
             render(size, platform).save(catalog / name)
 
-    sizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
+    sizes = [16, 24, 32, 48, 64, 256]
     render(256).save(APP / 'windows/runner/resources/app_icon.ico',
                      sizes=[(s, s) for s in sizes])
     render(32).save(APP / 'web/favicon.png')

@@ -1,13 +1,48 @@
 part of 'main.dart';
 
+enum _Bulk {
+  combine('Combine and copy', Icons.copy_rounded),
+  enqueue('Add to paste queue', Icons.playlist_add_rounded),
+  move('Move to folder', Icons.folder_open_rounded),
+  delete('Delete selected', Icons.delete_outline_rounded);
+
+  const _Bulk(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
 extension _Library on _Space {
   Widget library(Entry? current) {
+    vault.retainSelection(results);
+    final matches = query.isEmpty ? null : Query(query).highlight;
+    final dates = ClipDates(
+      DateTime.now(),
+      MaterialLocalizations.of(context).firstDayOfWeekIndex,
+    );
+    // A checkbox tap shouldn't repeat a full search, sidebar counts or preview.
+    return StatefulBuilder(
+      builder: (_, refresh) => _list(current, matches, dates, refresh),
+    );
+  }
+
+  Widget _list(
+    Entry? current,
+    RegExp? matches,
+    ClipDates dates,
+    StateSetter refresh,
+  ) {
     final c = context.colors;
     final queue = view == Shelf.queue;
     final gap = rail ? 26.0 : 16.0;
+    final selecting = vault.selecting;
+    void toggle(Entry e) {
+      focus.unfocus();
+      refresh(() => vault.toggleSelection(e));
+    }
+
     return Column(
       children: [
-        if (queue && vault.queue.isNotEmpty)
+        if (queue && !selecting && vault.queue.isNotEmpty)
           Padding(
             padding: EdgeInsets.symmetric(horizontal: gap),
             child: Wrap(
@@ -31,7 +66,9 @@ extension _Library on _Space {
               ],
             ),
           ),
-        if (results.isNotEmpty)
+        if (selecting)
+          _selectionBar(refresh)
+        else if (results.isNotEmpty)
           Padding(
             padding: EdgeInsets.fromLTRB(gap, 4, gap, 9),
             child: Row(
@@ -43,10 +80,26 @@ extension _Library on _Space {
                         : oldest
                         ? 'Oldest first'
                         : 'Newest first'}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                     style: context.muted,
                   ),
                 ),
-                if (filtered)
+                TextButton.icon(
+                  onPressed: () {
+                    focus.unfocus();
+                    refresh(() => vault.selectAll(const []));
+                  },
+                  icon: const Icon(Icons.checklist_rounded, size: 18),
+                  label: const Text('Select'),
+                ),
+                if (filtered && !rail)
+                  IconButton(
+                    tooltip: 'Reset filters',
+                    onPressed: () => go(view, name: folder),
+                    icon: const Icon(Icons.filter_alt_off_outlined),
+                  )
+                else if (filtered)
                   TextButton(
                     onPressed: () => go(view, name: folder),
                     child: const Text('Reset filters'),
@@ -75,20 +128,22 @@ extension _Library on _Space {
                       Divider(indent: gap + 52, endIndent: gap),
                   itemBuilder: (_, i) {
                     final e = results[i];
-                    final active = wide && e == current;
+                    final active = selecting
+                        ? vault.isSelected(e)
+                        : wide && e == current;
                     final subtitle = [
                       if (e.snippet) 'Snippet' else e.kind.label,
                       if (e.folder != null) e.folder!,
                       if (e.origin == Origin.peer) 'From peer',
                       if (e.tags.isNotEmpty) '#${e.tags.first}',
-                      stamp(e.recent),
+                      stamp(e.recent, today: dates.today),
                     ].join('  ·  ');
-                    return Material(
+                    final row = Material(
                       key: ObjectKey(e),
                       color: active ? c.primaryContainer : c.surface,
                       child: InkWell(
-                        onTap: () => open(e),
-                        onLongPress: () => showPreview(e),
+                        onTap: () => selecting ? toggle(e) : open(e),
+                        onLongPress: () => toggle(e),
                         onSecondaryTap: () => showPreview(e),
                         child: Container(
                           decoration: BoxDecoration(
@@ -111,26 +166,24 @@ extension _Library on _Space {
                                 Padding(
                                   padding: const EdgeInsets.only(right: 9),
                                   child: Text(
-                                    '${vault.queue.indexOf(e) + 1}',
+                                    '${(filtered ? vault.queue.indexOf(e) : i) + 1}',
                                     style: context.muted,
                                   ),
                                 ),
-                              badge(e),
+                              if (selecting)
+                                Checkbox(
+                                  value: active,
+                                  semanticLabel: e.label,
+                                  onChanged: (_) => toggle(e),
+                                )
+                              else
+                                badge(e),
                               const SizedBox(width: 12),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      e.label,
-                                      maxLines: dense ? 1 : 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                        height: 1.35,
-                                        fontSize: 15,
-                                      ),
-                                    ),
+                                    _label(e.label, matches),
                                     if (!dense &&
                                         e.title.isNotEmpty &&
                                         e.png == null)
@@ -167,7 +220,7 @@ extension _Library on _Space {
                                   color: Color(0xffe9a126),
                                   size: 19,
                                 ),
-                              if (queue) ...[
+                              if (!selecting && queue) ...[
                                 if (vault.queue.first != e)
                                   IconButton(
                                     tooltip: 'Move up',
@@ -181,7 +234,7 @@ extension _Library on _Space {
                                   onPressed: () => vault.dequeue(e),
                                   icon: const Icon(Icons.remove_circle_outline),
                                 ),
-                              ] else
+                              ] else if (!selecting)
                                 IconButton(
                                   tooltip: e.snippet ? 'Use snippet' : 'Copy',
                                   onPressed: () => copy(e),
@@ -195,11 +248,226 @@ extension _Library on _Space {
                         ),
                       ),
                     );
+                    if (queue) return row;
+                    final group = dates.group(e.recent);
+                    if (i > 0 && dates.group(results[i - 1].recent) == group) {
+                      return row;
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(gap, 12, gap, 3),
+                          child: Semantics(
+                            header: true,
+                            child: Text(
+                              group,
+                              style: context.muted.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                        row,
+                      ],
+                    );
                   },
                 ),
         ),
       ],
     );
+  }
+
+  Widget _label(String text, RegExp? pattern) {
+    const style = TextStyle(
+      fontWeight: FontWeight.w600,
+      height: 1.35,
+      fontSize: 15,
+    );
+    final lines = dense ? 1 : 2;
+    if (pattern == null || !pattern.hasMatch(text)) {
+      return Text(
+        text,
+        maxLines: lines,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      );
+    }
+    final c = context.colors;
+    final mark = TextStyle(
+      backgroundColor: c.tertiaryContainer,
+      color: c.onTertiaryContainer,
+    );
+    final spans = <TextSpan>[];
+    var offset = 0;
+    for (final hit in pattern.allMatches(text)) {
+      if (hit.start > offset) {
+        spans.add(TextSpan(text: text.substring(offset, hit.start)));
+      }
+      spans.add(TextSpan(text: hit[0], style: mark));
+      offset = hit.end;
+    }
+    if (offset < text.length) spans.add(TextSpan(text: text.substring(offset)));
+    return Text.rich(
+      TextSpan(children: spans),
+      maxLines: lines,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+  }
+
+  Widget _selectionBar(StateSetter refresh) {
+    final count = vault.selectionCount;
+    final all = count > 0 && count == results.length;
+    final actions = _Bulk.values.where(
+      (a) => a != _Bulk.enqueue || view != Shelf.queue,
+    );
+    bool enabled(_Bulk a) => count >= (a == _Bulk.combine ? 2 : 1);
+    final revision = vault.selectionRevision;
+    void run(_Bulk action) {
+      if (mounted && revision == vault.selectionRevision) _apply(action);
+    }
+
+    final c = context.colors;
+    return ColoredBox(
+      color: c.surfaceContainerLow,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(
+          children: [
+            IconButton(
+              tooltip: 'Cancel selection',
+              onPressed: () => refresh(vault.resetSelection),
+              icon: const Icon(Icons.close),
+            ),
+            Expanded(
+              child: Text(
+                '$count selected',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            TextButton(
+              onPressed: results.isEmpty
+                  ? null
+                  : () => refresh(
+                      () => vault.selectAll(all ? const [] : results),
+                    ),
+              child: Text(all ? 'Deselect all' : 'Select all'),
+            ),
+            if (rail)
+              for (final a in actions)
+                IconButton(
+                  tooltip: a.label,
+                  onPressed: enabled(a) ? () => run(a) : null,
+                  icon: Icon(
+                    a.icon,
+                    color: enabled(a) && a == _Bulk.delete ? c.error : null,
+                  ),
+                )
+            else
+              PopupMenuButton<_Bulk>(
+                tooltip: 'Selection actions',
+                enabled: count != 0,
+                icon: const Icon(Icons.more_vert),
+                onSelected: run,
+                itemBuilder: (_) => [
+                  for (final a in actions)
+                    PopupMenuItem(
+                      enabled: enabled(a),
+                      value: a,
+                      child: Row(
+                        children: [
+                          Icon(
+                            a.icon,
+                            color: a == _Bulk.delete ? c.error : null,
+                          ),
+                          const SizedBox(width: 12),
+                          Flexible(child: Text(a.label)),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _apply(_Bulk action) async {
+    final revision = vault.selectionRevision;
+    bool current() => mounted && revision == vault.selectionRevision;
+    final count = vault.selectionCount;
+    final clips = '$count ${count == 1 ? 'clip' : 'clips'}';
+    try {
+      switch (action) {
+        case _Bulk.delete:
+          if (!await confirm(
+                'Delete $clips?',
+                'These clips will be removed from this session and its paste queue. This cannot be undone.',
+                'Delete',
+                danger: true,
+              ) ||
+              !current()) {
+            return;
+          }
+          if (selected != null && vault.isSelected(selected!)) selected = null;
+          if (results.any((e) => e.png != null && vault.isSelected(e))) {
+            PaintingBinding.instance.imageCache.clear();
+          }
+          vault.deleteSelection();
+          message('Deleted $clips');
+        case _Bulk.enqueue:
+          final added = vault.enqueueSelection(results);
+          message(
+            added == 0
+                ? 'Already in paste queue'
+                : 'Added $added to paste queue',
+          );
+        case _Bulk.combine:
+        case _Bulk.move:
+          final combine = action == _Bulk.combine;
+          if (!combine && vault.folders.isEmpty) {
+            message('Create a folder first.');
+            return;
+          }
+          final choices = combine
+              ? const {
+                  'New line': '\n',
+                  'Blank line': '\n\n',
+                  'Space': ' ',
+                  'Comma': ', ',
+                  'Nothing': '',
+                }
+              : {for (final f in vault.folders) f: f};
+          final choice = await showDialog<String>(
+            context: context,
+            builder: (ctx) => SimpleDialog(
+              title: Text(combine ? 'Combine with' : 'Move to folder'),
+              children: [
+                for (final item in choices.entries)
+                  SimpleDialogOption(
+                    onPressed: () => Navigator.pop(ctx, item.value),
+                    child: Text(item.key),
+                  ),
+              ],
+            ),
+          );
+          if (!current() || choice == null) return;
+          if (combine) {
+            if (await write(vault.combinedSelection(results, choice)) &&
+                current()) {
+              update(vault.resetSelection);
+            }
+          } else {
+            vault.moveSelection(choice);
+            message('Moved $clips to $choice');
+          }
+      }
+    } on VaultError catch (error) {
+      message(error.message);
+    }
   }
 
   Widget badge(Entry e) {
@@ -259,13 +527,14 @@ extension _Library on _Space {
     );
   }
 
-  String stamp(DateTime t) {
+  String stamp(DateTime t, {DateTime? today}) {
+    t = t.toLocal();
     final locale = MaterialLocalizations.of(context);
     final time = locale.formatTimeOfDay(
       TimeOfDay.fromDateTime(t),
       alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
     );
-    return DateUtils.isSameDay(t, DateTime.now())
+    return DateUtils.isSameDay(t, today ?? DateTime.now())
         ? time
         : '${locale.formatShortDate(t)} $time';
   }
