@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+*.log
+.DS_Store
+*.jks
+*.keystore
+*.p12
+.env
+.env.*

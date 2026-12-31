@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ClipVault</title>
+  <meta name="description" content="A private, session-only clipboard workspace.">
+  <meta name="theme-color" content="#1665FF">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="ClipVault">
+  <link rel="apple-touch-icon" href="icons/Icon-maskable-192.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon.png">
+  <link rel="manifest" href="manifest.json">
+</head>
+<body>
+  <script>
+    // A page restored from the browser's back/forward cache retains its JS heap.
+    // Do not reveal a previous workspace on history traversal.
+    window.addEventListener('pagehide', function (event) {
+      if (event.persisted) document.documentElement.style.visibility = 'hidden';
+    });
+    window.addEventListener('pageshow', function (event) {
+      if (event.persisted) location.reload();
+    });
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
