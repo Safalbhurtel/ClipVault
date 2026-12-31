@@ -26,7 +26,7 @@ app_in() {
 
 check_arm64() {
   local exe=$1
-  [[ -x $exe && -f $exe ]] || fail "Missing executable: $exe"
+  [[ -s $exe && -f $exe ]] || fail "Missing executable: $exe"
   xcrun lipo "$exe" -verify_arch arm64
 }
 
@@ -41,8 +41,9 @@ FLUTTER_MACOS_ARM64_ONLY=true flutter build macos --release --no-pub
 mac=$(app_in "$PWD/build/macos/Build/Products/Release")
 mac_exe=$(plutil -extract CFBundleExecutable raw "$mac/Contents/Info.plist")
 mac_bin="$mac/Contents/MacOS/$mac_exe"
+[[ -x $mac_bin ]] || fail 'macOS runner cannot execute'
 check_arm64 "$mac_bin"
-check_arm64 "$mac/Contents/Frameworks/App.framework/App"
+check_arm64 "$mac/Contents/Frameworks/App.framework/Versions/A/App"
 check_arm64 "$mac/Contents/Frameworks/FlutterMacOS.framework/FlutterMacOS"
 
 # Restore the project's release sandbox entitlements even if Flutter disabled
@@ -74,6 +75,7 @@ zip_app "$mac" "$mac_zip"
 
 # Flutter supports debug on the simulator. Let Xcode apply its local simulator
 # signature; neither a development team nor a device provisioning profile is used.
+flutter build ios --release --no-codesign --no-pub
 flutter build ios --simulator --debug --no-pub
 ios=$(app_in "$PWD/build/ios/iphonesimulator")
 plist="$ios/Info.plist"

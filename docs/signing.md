@@ -9,14 +9,14 @@ Paths relative to `apps/clipvault/build/app/outputs/`:
 | `flutter-apk/app-arm64-v8a-release.apk` | `dist/ClipVault-arm64-v8a.apk` |
 | `flutter-apk/app-armeabi-v7a-release.apk` | `dist/ClipVault-armeabi-v7a.apk` |
 | `flutter-apk/app-x86_64-release.apk` | `dist/ClipVault-x86_64.apk` |
-| `bundle/release/app-release.aab` | `dist/ClipVault.aab` |
+| `../../compact.aab` (run `python3 tools/package.py android` first) | `dist/ClipVault.aab` |
 
 ## Preview builds (default, no secrets)
 
 Leave `ANDROID_SIGNING_MODE` unset or set it to `preview`. Supply **none** of the four signing inputs below. The script creates one random-password RSA key per invocation with a certificate labeled **ClipVault PREVIEW ONLY - Disposable Build Key**. All four artifacts share this key. The private key is discarded, not cached or uploaded. Mark the release and downloads **preview only**; filenames do not distinguish signing modes.
 
 - A preview signature is **not proof of a stable publisher identity**. Never enroll this key with Google Play, submit the preview AAB for distribution, or use preview artifacts as production releases. The AAB is not directly installable.
-- The package ID is the same as production. A different signing key normally prevents installing over another build, including a previous preview run or a production install. Uninstalling can erase local vault data. Use a separate test device and back up data before switching builds. For side-loading, choose the APK matching the device ABI.
+- The package ID is the same as production. A different signing key normally prevents installing over another build, including a previous preview run or a production install. Use a separate test device. Ending the current session discards all clips. For side-loading, choose the APK matching the device ABI.
 
 ## Production releases (explicit opt-in)
 

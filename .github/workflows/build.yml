@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with: {persist-credentials: false}
       - uses: subosito/flutter-action@v2
         with:
@@ -51,9 +51,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 55
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with: {persist-credentials: false}
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         if: matrix.target == 'android'
         with: {distribution: temurin, java-version: '17'}
       - uses: subosito/flutter-action@v2
@@ -67,6 +67,7 @@ jobs:
       - name: Package local web assets and exercise ZIP in Chromium
         if: matrix.target == 'web'
         run: |
+          trap 'echo "::error::Web job failed at line $LINENO"' ERR
           (cd apps/clipvault && flutter build web --release --no-pub --tree-shake-icons --no-web-resources-cdn -O4)
           python3 tools/package.py web
           python3 -m venv "$RUNNER_TEMP/browser"
@@ -84,6 +85,7 @@ jobs:
           Pop-Location
           if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --yes --no-progress }
           .\tools\ci\windows.ps1
+          .\tools\ci\windows-setup-smoke.ps1
       - name: Verify Linux runtime under Xvfb
         if: matrix.target == 'linux'
         run: |
@@ -96,8 +98,11 @@ jobs:
       - name: Build and verify all Android architectures
         if: matrix.target == 'android'
         run: |
-          sdkmanager 'ndk;29.0.14206865' 'platforms;android-36' 'build-tools;36.1.0'
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          sdkmanager 'ndk;29.0.14206865' 'platforms;android-36' 'build-tools;36.0.0' 'build-tools;36.1.0'
           cd apps/clipvault
+          trap 'echo "::error::Android build failed at line $LINENO"' ERR
           flutter build apk --release --no-pub --split-per-abi --tree-shake-icons --split-debug-info=build/symbols/android
           flutter build appbundle --release --no-pub --tree-shake-icons --split-debug-info=build/symbols/android
           cd ../..
@@ -114,14 +119,19 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: bash tools/ci/android_sign.sh
-      - uses: actions/upload-artifact@v4
+      - name: Android 35 launch on a fresh emulator
+        if: matrix.target == 'android'
+        run: |
+          sudo apt-get update && sudo apt-get install -y acl
+          bash tools/ci/android-smoke.sh
+      - uses: actions/upload-artifact@v6
         with:
           name: downloads-${{ matrix.target }}
           path: dist/ClipVault*
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: matrix.target == 'android' || matrix.target == 'windows' || matrix.target == 'linux'
         with:
           name: symbols-${{ matrix.target }}
@@ -138,7 +148,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: downloads-*
           merge-multiple: true
