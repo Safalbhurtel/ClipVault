@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Disposable hosted runner only. Do not use an existing device or AVD.
 set -euo pipefail
+trap 'echo "::error::Android emulator failed at script line $LINENO"' ERR
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]] || exit 1
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 export ANDROID_AVD_HOME="$RUNNER_TEMP/clipvault-avd"

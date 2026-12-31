@@ -75,6 +75,7 @@ jobs:
           pip install playwright
           playwright install --with-deps chromium
           python tools/ci/web_smoke.py
+          python tools/compact.py dist/ClipVault-web.zip
       - name: Build Windows, launch extracted package and create installer
         if: matrix.target == 'windows'
         shell: powershell
@@ -86,6 +87,7 @@ jobs:
           if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --yes --no-progress }
           .\tools\ci\windows.ps1
           .\tools\ci\windows-setup-smoke.ps1
+          python tools/compact.py dist/ClipVault-windows-x64.zip
       - name: Verify Linux runtime under Xvfb
         if: matrix.target == 'linux'
         run: |
@@ -94,7 +96,18 @@ jobs:
           bash tools/ci/linux.sh
       - name: macOS app and iOS Simulator
         if: matrix.target == 'apple'
-        run: bash tools/ci/apple.sh
+        run: |
+          if ! bash tools/ci/apple.sh > "$RUNNER_TEMP/apple-build.log" 2>&1; then
+            tail -80 "$RUNNER_TEMP/apple-build.log"
+            python3 - "$RUNNER_TEMP/apple-build.log" <<'PY'
+          from pathlib import Path
+          import sys
+          log=Path(sys.argv[1]).read_text(errors='replace').splitlines()
+          print('::error::Apple build: ' + ' '.join(log[-14:])[-1800:].replace('%','%25'))
+          PY
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/apple-build.log"
       - name: Build and verify all Android architectures
         if: matrix.target == 'android'
         run: |
@@ -163,7 +176,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
-          files=(ClipVault-{arm64-v8a,armeabi-v7a,x86_64}.apk ClipVault.aab ClipVault-web.zip ClipVault-windows-x64{.zip,-setup.exe} ClipVault-linux-x64.tar.xz ClipVault-macos-arm64.zip ClipVault-ios-simulator.zip)
+          files=(ClipVault-{arm64-v8a,armeabi-v7a,x86_64}.apk ClipVault.aab ClipVault-web{.zip,.tar.xz} ClipVault-windows-x64{.zip,.tar.xz,-setup.exe} ClipVault-linux-x64.tar.xz ClipVault-macos-arm64.zip ClipVault-ios-simulator.zip)
           for item in "${files[@]}"; do test -s "$item"; done
           sha256sum "${files[@]}" > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
@@ -177,8 +190,8 @@ jobs:
           ClipVault is session-only. Clear or close to discard the workspace. No account or database is required.
 
           - **Android:** most phones use `arm64-v8a`. The AAB is a bundle, not an installable APK.
-          - **Windows x64:** installer or portable ZIP. No Authenticode signature.
-          - **Web:** extract the ZIP at a static HTTPS site root or on localhost.
+          - **Windows x64:** installer, portable ZIP or smaller tar.xz. No Authenticode signature.
+          - **Web:** extract the ZIP or tar.xz at a static HTTPS site root or on localhost.
           - **Linux x64:** extract the whole GTK bundle. **macOS:** local ad hoc signature, not notarized.
           - **iOS:** debug build for Simulator only, not an iPhone IPA.
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # From the repository root, after flutter pub get in apps/clipvault.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "::error::Apple verification failed at script line $LINENO"' ERR
 shopt -s nullglob
 
 fail() { echo "::error::$*" >&2; exit 1; }
@@ -111,11 +112,13 @@ if not candidates:
 version, _, udid, device = max(candidates)
 print('Simulator:', device['name'], 'iOS', '.'.join(map(str, version)), udid, flush=True)
 try:
-    sim('bootstatus', udid, '-b', timeout=300)
-    sim('install', udid, app)
+    if device['state'] == 'Shutdown':
+        sim('boot', udid, timeout=120)
+    sim('bootstatus', udid, timeout=480)
+    sim('install', udid, app, timeout=180)
     result = sim('launch', '--terminate-running-process', udid, bundle)
     print(result, flush=True)
-    pid = int(result.rsplit(':', 1)[-1])
+    pid = int(result.splitlines()[-1].rsplit(':', 1)[-1].strip())
     if pid <= 0:
         raise SystemExit('::error::No simulator process ID')
     time.sleep(8)

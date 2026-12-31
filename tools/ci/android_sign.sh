@@ -3,8 +3,9 @@
 set +x
 set -euo pipefail
 umask 077
+trap 'echo "::error::Android signing stopped at script line $LINENO"' ERR
 
-fail() { printf 'Android signing: %s\n' "$1" >&2; exit 1; }
+fail() { printf '::error::Android signing: %s\n' "$1" >&2; exit 1; }
 
 # Do not pass signing inputs to unrelated child processes.
 export -n ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
@@ -58,7 +59,8 @@ build_tools=$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d -printf '%
   grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1) || fail 'No stable Android Build Tools found.'
 (( ${build_tools%%.*} >= 35 )) || fail 'Android Build Tools 35 or newer required.'
 bin=$sdk/build-tools/$build_tools
-for tool in zipalign apksigner aapt2; do
+[[ -s $bin/lib/apksigner.jar ]] || fail 'Missing APK signing toolkit.'
+for tool in zipalign aapt2; do
   [[ -x $bin/$tool ]] || fail "Missing $tool in Android Build Tools $build_tools."
 done
 
@@ -100,12 +102,12 @@ artifacts=()
 for abi in "${abis[@]}"; do
   apk=$work/ClipVault-$abi.apk
   "$bin/zipalign" -P 16 4 "$outputs/flutter-apk/app-$abi-release.apk" "$work/aligned-$abi.apk"
-  with_key "$bin/apksigner" sign --ks "$store" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+  with_key java -jar "$bin/lib/apksigner.jar" sign --ks "$store" --ks-key-alias "$ANDROID_KEY_ALIAS" \
     --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
     --v4-signing-enabled false --out "$apk" "$work/aligned-$abi.apk" >/dev/null ||
     fail "Signing failed for $abi."
   "$bin/zipalign" -c -P 16 4 "$apk"
-  report=$("$bin/apksigner" verify --print-certs "$apk" 2>/dev/null) || fail "Invalid $abi signature."
+  report=$(java -jar "$bin/lib/apksigner.jar" verify --print-certs "$apk" 2>/dev/null) || fail "Invalid $abi signature."
   digest=$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<<"$report")
   [[ $digest == "$cert" ]] || fail "Unexpected $abi signer."
   id=$("$bin/aapt2" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
