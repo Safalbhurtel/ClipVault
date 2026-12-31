@@ -7,7 +7,10 @@
   <a href="https://github.com/Safalbhurtel/ClipVault/releases"><img alt="GitHub releases including previews" src="https://img.shields.io/github/v/release/Safalbhurtel/ClipVault?include_prereleases&label=download&color=1859da"></a>
   <a href="docs/size.md"><img alt="Flutter 3.50.4" src="https://img.shields.io/badge/Flutter-3.50.4-1859da"></a>
   <a href="#privacy"><img alt="Session only" src="https://img.shields.io/badge/history-session%20only-157967"></a>
-  <p><a href="https://github.com/Safalbhurtel/ClipVault/releases"><b>Downloads</b></a> · <a href="#first-session">First session</a> · <a href="docs/sync.md">Live pairing</a> · <a href="docs/size.md">Size report</a> · <a href="#build-from-source">Build</a></p>
+  <h3><a href="https://github.com/Safalbhurtel/ClipVault/releases/tag/v0.2.0-beta.1">Download ClipVault 0.2.0 Beta 1</a></h3>
+  <p><a href="https://github.com/Safalbhurtel/ClipVault/releases/download/v0.2.0-beta.1/ClipVault-arm64-v8a.apk"><b>Android · Signed APK (ARM64)</b></a> · <a href="https://github.com/Safalbhurtel/ClipVault/releases/download/v0.2.0-beta.1/ClipVault-windows-x64-setup.exe"><b>Windows · Setup</b></a> · <a href="https://github.com/Safalbhurtel/ClipVault/releases/download/v0.2.0-beta.1/ClipVault-web.zip"><b>Web · ZIP</b></a></p>
+  <p>Preview certificate · <a href="https://github.com/Safalbhurtel/ClipVault/releases/download/v0.2.0-beta.1/SHA256SUMS.txt">Checksums</a> · <a href="https://github.com/Safalbhurtel/ClipVault/releases">All releases &amp; platforms</a></p>
+  <p><a href="#first-session">First session</a> · <a href="docs/sync.md">Live pairing</a> · <a href="docs/size.md">Size report</a> · <a href="#build-from-source">Build</a></p>
 </div>
 
 ![ClipVault in a desktop browser: session history, search, selected content and actions](docs/screenshots/workspace.png)
