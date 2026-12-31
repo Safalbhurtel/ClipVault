@@ -94,9 +94,9 @@ else
 fi
 
 store_args=(-keystore "$store" -storepass:env ANDROID_KEYSTORE_PASSWORD)
-cert=$(with_key keytool -exportcert "${store_args[@]}" -alias "$ANDROID_KEY_ALIAS" | sha256sum) ||
-  fail 'Cannot read signing certificate.'
-cert=${cert%% *}
+cert="$work/expected.der"
+with_key keytool -exportcert "${store_args[@]}" -alias "$ANDROID_KEY_ALIAS" -file "$cert" >/dev/null ||
+  fail 'Cannot export signing certificate.'
 
 artifacts=()
 for abi in "${abis[@]}"; do
@@ -107,9 +107,7 @@ for abi in "${abis[@]}"; do
     --v4-signing-enabled false --out "$apk" "$work/aligned-$abi.apk" >/dev/null ||
     fail "Signing failed for $abi."
   "$bin/zipalign" -c -P 16 4 "$apk"
-  report=$(java -jar "$bin/lib/apksigner.jar" verify --print-certs "$apk" 2>/dev/null) || fail "Invalid $abi signature."
-  digest=$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<<"$report")
-  [[ $digest == "$cert" ]] || fail "Unexpected $abi signer."
+  java -cp "$bin/lib/apksigner.jar" tools/ci/VerifyApk.java "$apk" "$cert" || fail "Signature verification failed for $abi."
   id=$("$bin/aapt2" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
   [[ $id == "$package" ]] || fail "Unexpected $abi package ID."
   artifacts+=("$apk")

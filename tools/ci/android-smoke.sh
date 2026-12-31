@@ -18,6 +18,7 @@ trap 'adb emu kill >/dev/null 2>&1 || kill "$emu" 2>/dev/null || true' EXIT
 timeout 300 bash -c 'adb wait-for-device; until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done'
 adb install dist/ClipVault-x86_64.apk
 package=app.clipvault.clipvault
+adb shell input keyevent 82
 adb shell am start -W -n "$package/.MainActivity" | grep 'Status: ok'
 sleep 6
 adb shell pidof "$package"

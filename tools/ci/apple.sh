@@ -86,13 +86,18 @@ bundle_id=$(plutil -extract CFBundleIdentifier raw "$plist")
 check_arm64 "$ios/$ios_exe"
 
 python3 - "$ios" "$bundle_id" <<'PY'
-import json, os, subprocess, sys, time
+import json, os, subprocess, sys, time, tempfile
 
 app, bundle = sys.argv[1:]
 
 def sim(*args, timeout=90, check=True):
-    return subprocess.run(['xcrun', 'simctl', *args], check=check, timeout=timeout,
-                          stdout=subprocess.PIPE, text=True).stdout.strip()
+    # Simulator processes can inherit simctl's stdout. Waiting for a PIPE EOF
+    # can hang for the app's entire lifetime even after simctl exited normally.
+    with tempfile.TemporaryFile(mode='w+t') as output:
+        subprocess.run(['xcrun', 'simctl', *args], check=check, timeout=timeout,
+                       stdout=output, text=True)
+        output.seek(0)
+        return output.read().strip()
 
 # Prefer the newest compatible installed iOS runtime, then an iPhone. Never
 # address a physical device or guess an iPhone model from a runner image.
@@ -116,7 +121,7 @@ try:
         sim('boot', udid, timeout=120)
     sim('bootstatus', udid, timeout=480)
     sim('install', udid, app, timeout=180)
-    result = sim('launch', '--terminate-running-process', udid, bundle)
+    result = sim('launch', udid, bundle, timeout=240)
     print(result, flush=True)
     pid = int(result.splitlines()[-1].rsplit(':', 1)[-1].strip())
     if pid <= 0:
